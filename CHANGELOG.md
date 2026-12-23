@@ -10,6 +10,18 @@ A tool `check_updates` do próprio servidor compara a versão instalada com a
 de cada release no GitHub** são geradas a partir da seção correspondente deste
 arquivo. Uma seção vazia reprova a publicação.
 
+## [2.4.0] - 2026-12-23
+
+Quem já tem o servidor instalado precisa de um último `git pull` manual para
+receber o `start.sh` / `start.ps1` novo.
+
+### Adicionado
+
+- **Atualização automática**: o `start.sh` e o `start.ps1` rodam
+  `git pull --ff-only` a cada inicialização e reinstalam as dependências quando
+  os `requirements*.txt` mudam. Sem rede ou com alteração local conflitante, sobe
+  a versão instalada.
+
 ## [2.3.2] - 2026-12-23
 
 ### Corrigido

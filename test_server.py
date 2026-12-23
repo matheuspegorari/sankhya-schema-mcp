@@ -2359,6 +2359,65 @@ def test_toda_tool_com_banco_aceita_client():
         assert ("client" in params) == (tool.name not in sem_banco), tool.name
 
 
+def _conferir_atualizacao(script, python_do_venv, comando):
+    import shutil
+    import subprocess
+
+    def git(pasta, *args):
+        subprocess.run(["git", "-C", str(pasta), "-c", "user.name=t", "-c", "user.email=t@t",
+                        *args], check=True, capture_output=True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        origem, clone = Path(tmp) / "origem", Path(tmp) / "clone"
+        origem.mkdir()
+        git(origem, "init", "-q")
+        shutil.copy(Path(__file__).parent / script, origem)
+        (origem / "requirements.txt").write_text("a\n")
+        (origem / ".gitignore").write_text(".venv/\n")
+        git(origem, "add", "-A")
+        git(origem, "commit", "-qm", "v1")
+        git(tmp, "clone", "-q", str(origem), str(clone))
+        falso = clone / python_do_venv
+        falso.parent.mkdir(parents=True)
+        falso.write_text('#!/bin/sh\n[ "$1" = -c ] && exit 1\n'
+                         'if [ "$2" = pip ]; then echo pip >> "$0.log"; echo ruido; exit 0; fi\n'
+                         'echo SERVIDOR\n')
+        falso.chmod(0o755)
+
+        def subir():
+            r = subprocess.run([*comando, str(clone / script)], cwd=tmp, timeout=60,
+                               capture_output=True, text=True, check=True)
+            assert r.stdout == "SERVIDOR\n", r.stdout
+            return r.stderr
+
+        def instalacoes():
+            return Path(f"{falso}.log").read_text().count("pip")
+
+        (origem / "requirements.txt").write_text("b\n")
+        git(origem, "commit", "-qam", "v2")
+        subir()
+        assert (clone / "requirements.txt").read_text() == "b\n" and instalacoes() == 1
+        subir()
+        assert instalacoes() == 1
+
+        shutil.rmtree(origem)
+        assert "atualizou; subindo" in subir()
+
+
+def test_start_sh_atualiza_sem_sujar_o_stdout_do_mcp():
+    if sys.platform != "win32":
+        _conferir_atualizacao("start.sh", ".venv/bin/python", ["bash"])
+
+
+def test_start_ps1_atualiza_sem_sujar_o_stdout_do_mcp():
+    import shutil
+
+    # O python falso é um script de shell: fora do Windows, com pwsh instalado.
+    if sys.platform != "win32" and shutil.which("pwsh"):
+        _conferir_atualizacao("start.ps1", ".venv/Scripts/python.exe",
+                              ["pwsh", "-NoProfile", "-File"])
+
+
 if __name__ == "__main__":
     testes = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for teste in testes:

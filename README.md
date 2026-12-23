@@ -571,6 +571,8 @@ git pull
 Depois reinicie o cliente MCP. Se o CHANGELOG mencionar dependência nova, rode
 também a instalação de dependências.
 
+O `start.sh` e o `start.ps1` fazem as duas coisas sozinhos a cada inicialização.
+
 ### Publicando uma versão (mantenedor)
 
 **Toda release publica release notes.** É padrão do projeto, e o processo

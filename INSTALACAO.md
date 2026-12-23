@@ -580,6 +580,10 @@ A resposta traz a versão instalada, a publicada, as entradas do
 
 ### Atualizando
 
+Não precisa fazer nada: o `start.sh` e o `start.ps1` rodam o `git pull` e
+reinstalam as dependências a cada inicialização. Os passos abaixo servem para
+atualizar à mão.
+
 ```bash
 cd sankhya-schema-mcp
 git pull origin main
