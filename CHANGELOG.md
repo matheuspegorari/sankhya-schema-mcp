@@ -10,6 +10,18 @@ A tool `check_updates` do próprio servidor compara a versão instalada com a
 de cada release no GitHub** são geradas a partir da seção correspondente deste
 arquivo. Uma seção vazia reprova a publicação.
 
+## [2.3.2] - 2026-12-23
+
+### Corrigido
+
+- **Modo API parava de consultar com HTTP 403 até reiniciar o servidor**: o
+  bearer do gateway vale 12 h, e vencido ou inválido volta como HTTP 403 com o
+  código `GTW3403`, não 401. Agora o login é refeito uma vez também nesse caso.
+  Outro 403 continua sendo erro direto.
+- **Erro HTTP do gateway sem explicação**: a mensagem agora traz o corpo da
+  resposta (até 500 caracteres), com token, AppKey, senha e bearer mascarados,
+  inclusive quando a segunda tentativa também falha.
+
 ## [2.3.1] - 2026-11-27
 
 ### Corrigido

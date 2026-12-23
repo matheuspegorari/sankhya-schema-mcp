@@ -8,6 +8,7 @@ Execute:
 
 import os
 import dataclasses
+import json
 import re
 import sys
 import tempfile
@@ -2137,7 +2138,9 @@ class _RespostaHttp:
 
 @contextmanager
 def _gateway_falso(*respostas):
-    """Troca o urlopen do `api` por respostas em fila (str/bytes = corpo, int = HTTP de erro)."""
+    """Troca o urlopen do `api` por respostas em fila (str/bytes = corpo, int = HTTP de erro,
+    (int, str) = HTTP de erro com corpo)."""
+    import io
     import urllib.error
 
     pedidos, fila = [], list(respostas)
@@ -2145,6 +2148,8 @@ def _gateway_falso(*respostas):
     def urlopen(req, timeout=None):
         pedidos.append(req)
         r = fila.pop(0)
+        if isinstance(r, tuple):
+            raise urllib.error.HTTPError(req.full_url, r[0], "x", {}, io.BytesIO(r[1].encode()))
         if isinstance(r, int):
             raise urllib.error.HTTPError(req.full_url, r, "x", {}, None)
         return _RespostaHttp(r.encode() if isinstance(r, str) else r)
@@ -2193,6 +2198,46 @@ def test_api_login_recusado_nao_vaza_credencial():
             assert "tok-secreto" not in str(exc) and "pw-secreto" not in str(exc)
         else:
             raise AssertionError("deveria recusar o login")
+
+
+_BEARER_VENCIDO = '{"error":{"codigo":"GTW3403","descricao":"Bearer Token inválido ou Expirado."}}'
+
+
+def test_api_refaz_o_login_uma_vez_no_403_de_bearer_vencido():
+    sessao = api.ApiSession("tok", "key", "vidya", "pw")
+    with _gateway_falso('{"bearerToken":"B1"}', (403, _BEARER_VENCIDO), '{"bearerToken":"B2"}', _OK) as pedidos:
+        assert sessao.execute("SELECT 1")[1] == [[1]]
+    assert pedidos[-1].get_header("Authorization") == "Bearer B2"
+
+
+def test_api_403_de_bearer_vencido_duas_vezes_mostra_o_corpo_sem_segredo():
+    sessao = api.ApiSession("tok-secreto", "key-secreta", "vidya", 'pw"secreto')
+    eco = json.dumps({"error": {"codigo": "GTW3403"}, "eco": ["tok-secreto", "key-secreta", 'pw"secreto', "bearer-secreto"]})
+    login = '{"bearerToken":"bearer-secreto"}'
+    with _gateway_falso(login, (403, eco), login, (403, eco)) as pedidos:
+        try:
+            sessao.execute("SELECT 1")
+        except dbe.DbeError as exc:
+            assert "HTTP 403" in str(exc) and "GTW3403" in str(exc)
+            assert "secret" not in str(exc)
+        else:
+            raise AssertionError("deveria falhar no segundo 403")
+    assert len(pedidos) == 4
+
+
+def test_api_outro_403_e_erro_direto_sem_relogin():
+    sessao = api.ApiSession("tok-secreto", "key", "vidya", "pw")
+    # O segredo atravessa o corte de 500 caracteres; o JWT não é um que mandamos.
+    eco = "sem permissao eyJhbGci.eyJzdWIi.assinatura " + "x" * 450 + " tok-secreto"
+    with _gateway_falso('{"bearerToken":"B1"}', (403, eco)) as pedidos:
+        try:
+            sessao.execute("SELECT 1")
+        except dbe.DbeError as exc:
+            assert "HTTP 403" in str(exc) and "sem permissao" in str(exc)
+            assert "eyJ" not in str(exc) and "tok-s" not in str(exc)
+        else:
+            raise AssertionError("deveria falhar sem relogin")
+    assert len(pedidos) == 2
 
 
 def test_api_logout_chama_o_gateway_com_o_bearer_e_limpa_a_sessao():

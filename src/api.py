@@ -19,6 +19,7 @@ processo, `atexit` faz logout de cada sessão aberta.
 import atexit
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -37,13 +38,27 @@ _ENV = ("SANKHYA_API_APPKEY", "SANKHYA_API_USER", "SANKHYA_API_PASSWORD")
 _ENV_SANDBOX = ("SANKHYA_API_APPKEY_SANDBOX",) + _ENV[1:]
 
 
+def _corpo_sem_segredo(exc: urllib.error.HTTPError, segredos: tuple) -> str:
+    """Corpo do HTTP de erro, mascarado antes de cortar (senão sobra meio segredo)."""
+    try:
+        texto = exc.read().decode("utf-8", "replace")
+    except Exception:  # melhor esforço: o código HTTP já é a mensagem
+        return ""
+    for segredo in sorted(filter(None, segredos), key=len, reverse=True):
+        for forma in (segredo, json.dumps(segredo)[1:-1]):
+            texto = texto.replace(forma, "***")
+    texto = re.sub(r"eyJ[\w-]+\.[\w.-]+", "***", texto)  # JWT que não mandamos
+    return " ".join(texto.split())[:500]
+
+
 class ApiSession(DbeSession):
     """
     Uma sessão no gateway, reaproveitada em todas as consultas do cliente.
 
     O bearer fica em `_jsessionid` (o campo que o `execute` herdado já confere e
-    refaz) e nunca vai a log nem a mensagem de erro. HTTP 401 vira `status 3`, o
-    "sessão expirada" do DBE, e a consulta refaz o login uma vez.
+    refaz) e nunca vai a log nem a mensagem de erro. HTTP 401, ou 403 com
+    `GTW3403` no corpo (bearer vencido ou inválido; ele vale 12 h), vira
+    `status 3`, o "sessão expirada" do DBE, e a consulta refaz o login uma vez.
     """
 
     def __init__(self, token: str, appkey: str, usuario: str, senha: str, sandbox: bool = False):
@@ -57,9 +72,16 @@ class ApiSession(DbeSession):
             with urllib.request.urlopen(requisicao, timeout=TIMEOUT_SEGUNDOS) as resposta:
                 bruto = resposta.read()
         except urllib.error.HTTPError as exc:
-            if exc.code == 401 and servico != "login":
-                return {"status": "3"}
-            raise DbeError(f"O gateway do Sankhya respondeu HTTP {exc.code} em {servico}.") from None
+            bearer = requisicao.get_header("Authorization", "").removeprefix("Bearer ")
+            corpo = _corpo_sem_segredo(exc, (self._token, self._appkey, self._senha, bearer))
+            mensagem = f"O gateway do Sankhya respondeu HTTP {exc.code} em {servico}."
+            if corpo:
+                mensagem += f" Corpo: {corpo}"
+            vencido = exc.code == 401 or (exc.code == 403 and "GTW3403" in corpo)
+            if vencido and servico != "login":
+                # statusMessage: é o que o `execute` mostra se o relogin não resolver.
+                return {"status": "3", "statusMessage": mensagem}
+            raise DbeError(mensagem) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             motivo = getattr(exc, "reason", exc)
             raise DbeError(f"Não foi possível falar com o gateway do Sankhya: {motivo}") from None
